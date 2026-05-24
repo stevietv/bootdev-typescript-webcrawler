@@ -4,7 +4,8 @@ import {
     getHeadingFromHTML,
     getFirstParagraphFromHTML,
     getURLsFromHTML,
-    getImagesFromHMTL
+    getImagesFromHMTL,
+    extractPageData
 } from './crawl';
 
 describe('normalizeURL tests', () => {
@@ -256,5 +257,67 @@ describe('extract images', () => {
         const actual = getImagesFromHMTL(html, baseURL)
         const expected = ["https://crawler-test.com/logo.png", "https://www.github.com/github.png"]
         expect(actual).toEqual(expected)
+    })
+})
+
+describe('extract pages data', () => {
+    test("extractPageData basic", () => {
+        const inputURL = "https://crawler-test.com";
+        const inputBody = `
+    <html><body>
+      <h1>Test Title</h1>
+      <p>This is the first paragraph.</p>
+      <a href="/link1">Link 1</a>
+      <img src="/image1.jpg" alt="Image 1">
+    </body></html>
+  `
+
+        const actual = extractPageData(inputBody, inputURL);
+        const expected = {
+            url: "https://crawler-test.com",
+            heading: "Test Title",
+            first_paragraph: "This is the first paragraph.",
+            outgoing_links: ["https://crawler-test.com/link1"],
+            image_urls: ["https://crawler-test.com/image1.jpg"],
+        };
+        expect(actual).toEqual(expected);
+    })
+
+    test("extractPageData with main section", () => {
+        const inputURL = "https://crawler-test.com";
+        const inputBody = `<html><body>
+            <nav><p>Navigation paragraph</p></nav>
+            <main>
+                <h1>Main Title</h1>
+                <p>Main paragraph content.</p>
+            </main>
+        </body></html>`
+
+        const actual = extractPageData(inputBody, inputURL);
+        const expected = {
+            url: "https://crawler-test.com",
+            heading: "Main Title",
+            first_paragraph: "Main paragraph content.",
+            outgoing_links: [],
+            image_urls: [],
+        };
+        expect(actual).toEqual(expected);
+    })
+
+    test("extractPageData with all missing elements", () => {
+        const inputURL = "https://crawler-test.com";
+        const inputBody = `<html><body>
+            <div>Navigation paragraph</div>
+        </body></html>`
+
+        const actual = extractPageData(inputBody, inputURL);
+        const expected = {
+            url: "https://crawler-test.com",
+            heading: "",
+            first_paragraph: "",
+            outgoing_links: [],
+            image_urls: [],
+        };
+        expect(actual).toEqual(expected);
     })
 })
