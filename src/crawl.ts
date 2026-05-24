@@ -82,7 +82,7 @@ export function extractPageData(html: string,  pageURL: string): ExtractedPageDa
     }
 }
 
-interface ExtractedPageData {
+export type ExtractedPageData = {
     url: string;
     heading: string;
     first_paragraph: string;
