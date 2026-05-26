@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import pLimit, { LimitFunction } from 'p-limit';
 
 export function normalizeURL(url: string) {
     const urlObj = new URL(url);
@@ -82,82 +83,10 @@ export function extractPageData(html: string,  pageURL: string): ExtractedPageDa
     }
 }
 
-export async function getHTML(url: string) {
-    console.log(`Crawling ${url}`)
-
-    let response
-
-    try {
-        response = await fetch(url, {
-            headers: {
-                'User-Agent': 'BootCrawler/1.0'
-            }
-        });
-    } catch (error) {
-        console.error(`Network Error: ${(error as Error).message}`);
-    }
-
-    if (!response) {
-        console.error(`Error getting response from ${url}`);
-        return '';
-    }
-
-
-    if (response.status >= 400) {
-        console.log(`Response status: ${response.status}`);
-        return '';
-    }
-
-    const contentType = response.headers.get('content-type');
-    if (!contentType || !contentType.includes('text/html')) {
-        console.log(`Invalid content-type returned: ${contentType}`);
-        return '';
-    }
-
-    return response.text();
+export async function crawlSiteAsync(baseURL: string, maxConcurrency: number = 5) {
+    const crawler = new ConcurrentCrawler(baseURL, maxConcurrency);
+    return await crawler.crawl();
 }
-
-export async function crawlPage(baseURL: string, currentURL: string = baseURL,  pages: Record<string, number> = {}) {
-    if (currentURL === "") {
-        currentURL = baseURL;
-    }
-
-    if (new URL(baseURL).hostname !== new URL(currentURL).hostname) {
-        return pages;
-    }
-
-    const normalizedURL = normalizeURL(currentURL);
-
-    if (pages[normalizedURL] > 0) {
-        pages[normalizedURL]++;
-        return pages;
-    }
-
-    pages[normalizedURL] = 1;
-
-    let html = '';
-
-    try {
-        html = await getHTML(currentURL);
-    } catch (error) {
-        console.log(`${(error as Error).message}`);
-        return pages;
-    }
-
-    if (html === "" || html === undefined) {
-        return pages;
-    }
-
-    const pageData = extractPageData(html, currentURL);
-
-    for (const url of pageData.outgoing_links) {
-        pages = await crawlPage(baseURL, url, pages);
-    }
-
-    return pages;
-}
-
-
 
 export type ExtractedPageData = {
     url: string;
@@ -165,4 +94,107 @@ export type ExtractedPageData = {
     first_paragraph: string;
     outgoing_links: string[];
     image_urls: string[];
+}
+
+class ConcurrentCrawler {
+    baseURL: string;
+    pages: Record<string, number>;
+    limit: LimitFunction
+
+    constructor(baseURL: string, maxConcurrency: number = 5) {
+        this.baseURL = baseURL;
+        this.pages = {};
+        this.limit = pLimit(maxConcurrency);
+    }
+
+    private addPageVisit(normalizedURL: string): boolean {
+        if (this.pages[normalizedURL] > 0) {
+            this.pages[normalizedURL]++;
+            return false;
+        }
+
+        this.pages[normalizedURL] = 1;
+        return true;
+    }
+
+    private async getHTML(url: string) {
+        console.log(`Crawling ${url}`)
+
+        return await this.limit(async () => {
+            let response;
+
+            try {
+                response = await fetch(url, {
+                    headers: {
+                        'User-Agent': 'BootCrawler/1.0'
+                    }
+                });
+            } catch (error) {
+                console.error(`Network Error: ${(error as Error).message}`);
+            }
+
+            if (!response) {
+                console.error(`Error getting response from ${url}`);
+                return '';
+            }
+
+
+            if (response.status >= 400) {
+                console.log(`Response status: ${response.status}`);
+                return '';
+            }
+
+            const contentType = response.headers.get('content-type');
+            if (!contentType || !contentType.includes('text/html')) {
+                console.log(`Invalid content-type returned: ${contentType}`);
+                return '';
+            }
+
+            return response.text();
+        });
+    }
+
+    private async crawlPage(currentURL: string){
+        if (currentURL === "") {
+            currentURL = this.baseURL;
+        }
+
+        if (new URL(this.baseURL).hostname !== new URL(currentURL).hostname) {
+            return
+        }
+
+        const normalizedURL = normalizeURL(currentURL);
+        const isNewPage = this.addPageVisit(normalizedURL)
+
+        if (!isNewPage) {
+            return;
+        }
+
+        let html = '';
+
+        try {
+            html = await this.getHTML(currentURL);
+        } catch (error) {
+            console.log(`${(error as Error).message}`);
+            return;
+        }
+
+        if (html === "" || html === undefined) {
+            return;
+        }
+
+        const pageData = extractPageData(html, currentURL);
+
+        let urls = []
+        for (const url of pageData.outgoing_links) {
+            urls.push(this.crawlPage(url));
+        }
+        await Promise.all(urls);
+        return;
+    }
+
+    async crawl() {
+        await this.crawlPage(this.baseURL);
+        return this.pages;
+    }
 }

@@ -1,4 +1,4 @@
-import { crawlPage } from './crawl';
+import { crawlSiteAsync } from './crawl';
 
 async function main() {
     const args = process.argv.slice(2);
@@ -10,7 +10,7 @@ async function main() {
     }
 
     console.log(`Beginning crawl at ${url}`);
-    const pages = await crawlPage(url)
+    const pages = await crawlSiteAsync(url, 10)
 
     console.log(pages)
 
