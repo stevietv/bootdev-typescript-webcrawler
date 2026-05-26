@@ -2,11 +2,11 @@ import { JSDOM } from 'jsdom';
 
 export function normalizeURL(url: string) {
     const urlObj = new URL(url);
-    const hostname = urlObj.hostname;
+    const host = urlObj.host;
     const pathname = urlObj.pathname.endsWith('/') ?
         urlObj.pathname.slice(0, -1) :
         urlObj.pathname;
-    return `${hostname}${pathname}`;
+    return `${host}${pathname}`;
 }
 
 export function getHeadingFromHTML(html: string): string {
@@ -81,6 +81,83 @@ export function extractPageData(html: string,  pageURL: string): ExtractedPageDa
         image_urls: getImagesFromHMTL(html, pageURL),
     }
 }
+
+export async function getHTML(url: string) {
+    console.log(`Crawling ${url}`)
+
+    let response
+
+    try {
+        response = await fetch(url, {
+            headers: {
+                'User-Agent': 'BootCrawler/1.0'
+            }
+        });
+    } catch (error) {
+        console.error(`Network Error: ${(error as Error).message}`);
+    }
+
+    if (!response) {
+        console.error(`Error getting response from ${url}`);
+        return '';
+    }
+
+
+    if (response.status >= 400) {
+        console.log(`Response status: ${response.status}`);
+        return '';
+    }
+
+    const contentType = response.headers.get('content-type');
+    if (!contentType || !contentType.includes('text/html')) {
+        console.log(`Invalid content-type returned: ${contentType}`);
+        return '';
+    }
+
+    return response.text();
+}
+
+export async function crawlPage(baseURL: string, currentURL: string = baseURL,  pages: Record<string, number> = {}) {
+    if (currentURL === "") {
+        currentURL = baseURL;
+    }
+
+    if (new URL(baseURL).hostname !== new URL(currentURL).hostname) {
+        return pages;
+    }
+
+    const normalizedURL = normalizeURL(currentURL);
+
+    if (pages[normalizedURL] > 0) {
+        pages[normalizedURL]++;
+        return pages;
+    }
+
+    pages[normalizedURL] = 1;
+
+    let html = '';
+
+    try {
+        html = await getHTML(currentURL);
+    } catch (error) {
+        console.log(`${(error as Error).message}`);
+        return pages;
+    }
+
+    if (html === "" || html === undefined) {
+        return pages;
+    }
+
+    const pageData = extractPageData(html, currentURL);
+
+    for (const url of pageData.outgoing_links) {
+        pages = await crawlPage(baseURL, url, pages);
+    }
+
+    return pages;
+}
+
+
 
 export type ExtractedPageData = {
     url: string;
