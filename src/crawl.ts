@@ -83,8 +83,8 @@ export function extractPageData(html: string,  pageURL: string): ExtractedPageDa
     }
 }
 
-export async function crawlSiteAsync(baseURL: string, maxConcurrency: number = 5) {
-    const crawler = new ConcurrentCrawler(baseURL, maxConcurrency);
+export async function crawlSiteAsync(baseURL: string, maxConcurrency: number = 5, maxPages: number = 10) {
+    const crawler = new ConcurrentCrawler(baseURL, maxConcurrency, maxPages);
     return await crawler.crawl();
 }
 
@@ -99,15 +99,31 @@ export type ExtractedPageData = {
 class ConcurrentCrawler {
     baseURL: string;
     pages: Record<string, number>;
-    limit: LimitFunction
+    limit: LimitFunction;
+    maxPages: number;
+    shouldStop: boolean;
+    allTasks: Set<Promise<void>>
 
-    constructor(baseURL: string, maxConcurrency: number = 5) {
+    constructor(baseURL: string, maxConcurrency: number = 5, maxPages: number = 10) {
         this.baseURL = baseURL;
         this.pages = {};
         this.limit = pLimit(maxConcurrency);
+        this.maxPages = maxPages;
+        this.shouldStop = false;
+        this.allTasks = new Set();
+
     }
 
     private addPageVisit(normalizedURL: string): boolean {
+        if (this.shouldStop) {
+            return false;
+        }
+        if (Object.keys(this.pages).length >= this.maxPages) {
+            this.shouldStop = true;
+            console.log("Reached maximum number of pages to crawl.")
+            return false;
+        }
+
         if (this.pages[normalizedURL] > 0) {
             this.pages[normalizedURL]++;
             return false;
@@ -155,6 +171,10 @@ class ConcurrentCrawler {
     }
 
     private async crawlPage(currentURL: string){
+        if (this.shouldStop) {
+            return;
+        }
+
         if (currentURL === "") {
             currentURL = this.baseURL;
         }
@@ -187,10 +207,17 @@ class ConcurrentCrawler {
 
         let urls = []
         for (const url of pageData.outgoing_links) {
-            urls.push(this.crawlPage(url));
+            if (this.shouldStop) {
+                break;
+            }
+
+            const task = this.crawlPage(url);
+            urls.push(task);
+            this.allTasks.add(task);
+            task.finally(() => this.allTasks.delete(task));
         }
+
         await Promise.all(urls);
-        return;
     }
 
     async crawl() {
