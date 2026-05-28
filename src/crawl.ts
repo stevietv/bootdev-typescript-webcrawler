@@ -46,14 +46,17 @@ export function getURLsFromHTML(html: string, baseURL: string): string[] {
     const urls = []
     for (const url of urlsFound) {
         const href = url.getAttribute('href');
-        if (href) {
-            const urlObj = new URL(href, baseURL);
-            if (urlObj.href.slice(-1) === '/') {
-                urls.push(urlObj.href.slice(0,-1));
+        try {
+            if (href) {
+                const urlObj = new URL(href, baseURL);
+                if (urlObj.href.slice(-1) === '/') {
+                    urls.push(urlObj.href.slice(0, -1));
+                } else {
+                    urls.push(urlObj.href);
+                }
             }
-            else {
-                urls.push(urlObj.href);
-            }
+        } catch (error) {
+            console.error(`invalid href '${href}'`, error);
         }
     }
     return urls;
@@ -65,9 +68,13 @@ export function getImagesFromHMTL(html: string,  baseURL: string): string[] {
     const images = []
     for (const image of imagesFound) {
         const src = image.getAttribute('src');
-        if (src) {
-            const urlObj = new URL(src, baseURL);
-            images.push(urlObj.href);
+        try {
+            if (src) {
+                const urlObj = new URL(src, baseURL);
+                images.push(urlObj.href);
+            }
+        } catch (error) {
+            console.error(`invalid src '${src}'`, error);
         }
     }
     return images;
@@ -98,38 +105,35 @@ export type ExtractedPageData = {
 
 class ConcurrentCrawler {
     baseURL: string;
-    pages: Record<string, number>;
+    pages: Record<string, ExtractedPageData>;
     limit: LimitFunction;
     maxPages: number;
-    shouldStop: boolean;
-    allTasks: Set<Promise<void>>
+    shouldStop: boolean = false;
+    allTasks: Set<Promise<void>> = new Set<Promise<void>>
+    visited = new Set<string>()
 
     constructor(baseURL: string, maxConcurrency: number = 5, maxPages: number = 10) {
         this.baseURL = baseURL;
         this.pages = {};
         this.limit = pLimit(maxConcurrency);
         this.maxPages = maxPages;
-        this.shouldStop = false;
-        this.allTasks = new Set();
-
     }
 
     private addPageVisit(normalizedURL: string): boolean {
         if (this.shouldStop) {
             return false;
         }
-        if (Object.keys(this.pages).length >= this.maxPages) {
+        if (this.visited.has(normalizedURL)) {
+            return false;
+        }
+
+        if (this.visited.size >= this.maxPages) {
             this.shouldStop = true;
             console.log("Reached maximum number of pages to crawl.")
             return false;
         }
 
-        if (this.pages[normalizedURL] > 0) {
-            this.pages[normalizedURL]++;
-            return false;
-        }
-
-        this.pages[normalizedURL] = 1;
+        this.visited.add(normalizedURL);
         return true;
     }
 
@@ -175,10 +179,6 @@ class ConcurrentCrawler {
             return;
         }
 
-        if (currentURL === "") {
-            currentURL = this.baseURL;
-        }
-
         if (new URL(this.baseURL).hostname !== new URL(currentURL).hostname) {
             return
         }
@@ -199,11 +199,16 @@ class ConcurrentCrawler {
             return;
         }
 
+        if (this.shouldStop) {
+            return;
+        }
+
         if (html === "" || html === undefined) {
             return;
         }
 
         const pageData = extractPageData(html, currentURL);
+        this.pages[normalizedURL] = pageData;
 
         let urls = []
         for (const url of pageData.outgoing_links) {
@@ -212,16 +217,23 @@ class ConcurrentCrawler {
             }
 
             const task = this.crawlPage(url);
-            urls.push(task);
             this.allTasks.add(task);
             task.finally(() => this.allTasks.delete(task));
+            urls.push(task);
         }
 
         await Promise.all(urls);
     }
 
     async crawl() {
-        await this.crawlPage(this.baseURL);
+        const task = this.crawlPage(this.baseURL);
+        this.allTasks.add(task);
+        try {
+            await task;
+        } finally {
+            this.allTasks.delete(task);
+        }
+        await Promise.allSettled(Array.from(this.allTasks));
         return this.pages;
     }
 }
