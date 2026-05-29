@@ -199,10 +199,6 @@ class ConcurrentCrawler {
             return;
         }
 
-        if (this.shouldStop) {
-            return;
-        }
-
         if (html === "" || html === undefined) {
             return;
         }
@@ -234,6 +230,7 @@ class ConcurrentCrawler {
             this.allTasks.delete(task);
         }
         await Promise.allSettled(Array.from(this.allTasks));
+
         return this.pages;
     }
 }
